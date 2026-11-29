@@ -3,7 +3,7 @@ import { getNestedValue } from '../../utils/js-utils';
 
 const EVENT_TYPES = ['play', 'pause', 'stop', 'playing'];
 const activeAudios = new Set();
-
+console.log('activeAudios', activeAudios);
 const getCurrentAudio = () => {
     let currentAudioElement = null;
     //old vk:
@@ -14,6 +14,13 @@ const getCurrentAudio = () => {
     //new vk:
     if (!currentAudioElement) {
         currentAudioElement = getNestedValue(window.ap._impl, '*__currentNode.*__element', {
+            regExp: true,
+            ownPropertyNames: true
+        }) || null;
+    }
+
+    if(!currentAudioElement) {
+        currentAudioElement = getNestedValue(window.ap, '*__corePlayer$.*__currentNode.*__player.config.audioElement', {
             regExp: true,
             ownPropertyNames: true
         }) || null;

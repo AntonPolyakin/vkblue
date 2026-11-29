@@ -70,8 +70,8 @@ const OBSERVERS = [
 
   {
     name: 'main-player',
-    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"]', // main audio page layout
-    targetSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"]',
+    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"], #page_body > #spa_layout_content > div > div:not([style]) > div > section', // main audio page layout
+    targetSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"], #page_body > #spa_layout_content > div > div:not([style]) > div > section',
     filterMount(node) {
       const sel = this.targetSelector;
       const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
@@ -132,17 +132,17 @@ const OBSERVERS = [
 
   {
     name: 'top-player',
-    hostSelector: 'div[data-testid*="Popover"] > div > div[data-testid*="AudioLayer"]', // top audio layer place is anchor
-    targetSelector: 'div[data-testid*="Popover"] > div > div[data-testid*="AudioLayer"]',
+    hostSelector: 'div[data-testid*="Popover"] > div > div[data-testid*="AudioLayer"],[role="dialog"][style] > div > div > div ', // top audio layer place is anchor
+    targetSelector: 'div[data-testid*="Popover"] > div > div[data-testid*="AudioLayer"],[role="dialog"][style] > div > div > div',
     filterMount(node) {
       const sel = this.targetSelector;
       const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
       // additionally require compact layout ancestor (same logic as before)
-      return element && !document.getElementById(HEADER_PLAYER_CONTAINER_ID)?.children?.length;// element.closest && element.closest('div[class*="AudioPlayerBlockCompactLayout__root"]')
+      return element && !document.getElementById(HEADER_PLAYER_CONTAINER_ID)?.children?.length && document.querySelector(this.hostSelector).querySelector('div[style="width: 34px; height: 34px;"]');// element.closest && element.closest('div[class*="AudioPlayerBlockCompactLayout__root"]')
     },
     filterUnmount(/* addedContainer */) {
       // unmount when top audio layer place not present
-      return !document.querySelector(this.hostSelector);
+      return !(document.querySelector(this.hostSelector) && document.querySelector(this.hostSelector).querySelector('div[style="width: 34px; height: 34px;"]'));
     },
     createContainer(node) {
       const element = (node.matches && node.matches(this.targetSelector)) ? node : node.querySelector && node.querySelector(this.targetSelector);
@@ -150,7 +150,7 @@ const OBSERVERS = [
       const audioLayer = element;
       const container = document.createElement('div');
       container.id = HEADER_PLAYER_CONTAINER_ID;
-      container.style.cssText = 'position: relative; overflow:hidden; z-index: 1;';
+      container.style.cssText = 'position: relative; overflow:hidden; z-index: 1; margin: -8px -12px 8px;';
 
       const style = document.createElement('style');
       style.textContent = `.ui_scroll_bar_container { top: calc(64px + 180px)!important }`;
@@ -186,8 +186,8 @@ const OBSERVERS = [
 
   {
     name: 'panel-buttons',
-    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"]',
-    targetSelector: '#page_body div[data-testid*="LayoutGroups_After"] > div',
+    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"], #page_body > #spa_layout_content > div > div:not([style]) > div > section',
+    targetSelector: '#page_body div[data-testid*="LayoutGroups_After"] > div, #page_body > #spa_layout_content > div > div:not([style]) > div > section [role="group"]',
     filterMount(node) {
       const sel = this.targetSelector;
       const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
@@ -230,8 +230,8 @@ const OBSERVERS = [
 
   {
     name: 'lastfm-buttons',
-    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"]',
-    targetSelector: '#page_body div[class*="__audioButtons"] div[role="group"], #page_body div[class*="__audioButton"] div[role="group"], #page_body div[data-testid*="-audiobutton"] div[role="group"]',
+    hostSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"], #page_body > #spa_layout_content > div > div:not([style]) > div > section',
+    targetSelector: '#page_body div[class*="__audioButtons"] div[role="group"], #page_body div[class*="__audioButton"] div[role="group"], #page_body div[data-testid*="-audiobutton"] div[role="group"], #page_body > #spa_layout_content > div > div:not([style]) > div > section [role="group"]',
     visibility() {
       return getSettingsScrobblerEnabled(store.getState());
     },
