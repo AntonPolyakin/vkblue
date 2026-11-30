@@ -1,6 +1,5 @@
-import { waitForElement, CSSToObject, objectToCSS, onDocumentReady } from '../../utils/js-utils.js';
 
-const tooltipBound = new WeakMap();
+import { onDocumentReady } from "../../utils/js-utils.js";
 
 /**
  * @typedef {Object} TooltipOptions
@@ -21,244 +20,738 @@ const tooltipBound = new WeakMap();
  * @property {Array<number>} [forcesize] - Specific size for the tooltip.
  */
 
+const TOOLTIP_SELECTOR = '.vkuiPopper, [role="tooltip"][id][style]';
 
-export function setVkTooltip(options) {
-    let { container, text, fromInline, fromSibling, siblingElement, debug, tooltipOptions = {} } = options || {};
-    debug = !!debug;
+const HIDE_TOOLTIP_SELECTOR = TOOLTIP_SELECTOR
+    .split(",")
+    .map(selector => `${selector.trim()}:not([data-vk-clone])`)
+    .join(", ");
 
-    const log = (...a) => { if (debug) console.log('[vkTooltip]', ...a); };
-    const warn = (...a) => { if (debug) console.warn('[vkTooltip]', ...a); };
-    const error = (...a) => { if (debug) console.error('[vkTooltip]', ...a); };
+const TOOLTIP_TIMEOUT = 1000;
+const VIEWPORT_PADDING = 8;
 
-    const removeAllClones = () => {
-        document.querySelectorAll('[data-vk-clone], [data-vk-injected-style]').forEach(el => el.remove());
-    };
+function getAnchorTooltip(anchor) {
+    if (!anchor) {
+        return null;
+    }
 
-    if (!container) {
-        error('container is required');
+    const ids = (anchor.getAttribute("aria-describedby") || "")
+        .split(/\s+/)
+        .filter(Boolean);
+
+    for (const id of ids) {
+        const tooltip = document.getElementById(id);
+
+        if (tooltip?.matches(TOOLTIP_SELECTOR)) {
+            return tooltip;
+        }
+    }
+
+    return null;
+}
+
+function waitForAnchorTooltip(anchor, state, isActive, timeout = TOOLTIP_TIMEOUT) {
+    return new Promise(resolve => {
+        let finished = false;
+        let timer;
+
+        const observer = new MutationObserver(check);
+
+        function finish(tooltip) {
+            if (finished) {
+                return;
+            }
+
+            finished = true;
+
+            observer.disconnect();
+            clearTimeout(timer);
+
+            if (state.cancelWait === cancelWait) {
+                state.cancelWait = null;
+            }
+
+            resolve(tooltip);
+        }
+
+        function cancelWait() {
+            finish(null);
+        }
+
+        function check() {
+            if (!isActive()) {
+                finish(null);
+                return;
+            }
+
+            const tooltip = getAnchorTooltip(anchor);
+
+            if (tooltip) {
+                finish(tooltip);
+            }
+        }
+
+        state.cancelWait = cancelWait;
+
+        timer = setTimeout(() => finish(null), timeout);
+
+        observer.observe(anchor, {
+            attributes: true,
+            attributeFilter: ["aria-describedby"]
+        });
+
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true
+        });
+
+        check();
+    });
+}
+
+function waitForAnchorTooltipClose(anchor, tooltip) {
+    return new Promise(resolve => {
+        let finished = false;
+
+        const observer = new MutationObserver(check);
+
+        function finish() {
+            if (finished) {
+                return;
+            }
+
+            finished = true;
+            observer.disconnect();
+            resolve();
+        }
+
+        function check() {
+            const ids = (anchor.getAttribute("aria-describedby") || "")
+                .split(/\s+/)
+                .filter(Boolean);
+
+            if (!tooltip.isConnected || !ids.includes(tooltip.id)) {
+                finish();
+            }
+        }
+
+        observer.observe(anchor, {
+            attributes: true,
+            attributeFilter: ["aria-describedby"]
+        });
+
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true
+        });
+
+        check();
+    });
+}
+
+function dispatchMouseEvent(element, type, relatedTarget = null) {
+    if (!element) {
         return;
     }
 
-    const tooltipBound = window.__vk_tooltipBound || (window.__vk_tooltipBound = new WeakMap());
+    element.dispatchEvent(
+        new MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            relatedTarget
+        })
+    );
+}
+
+function setImportant(element, property, value) {
+    element.style.setProperty(property, value, "important");
+}
+
+function getTooltipPlacement(tooltip, anchor) {
+    const arrow = tooltip?.firstElementChild;
+
+    if (arrow) {
+        const inlineStyle = arrow.style;
+        const computedStyle = getComputedStyle(arrow);
+
+        const top = inlineStyle.top || computedStyle.top;
+        const bottom = inlineStyle.bottom || computedStyle.bottom;
+
+        if (top.trim() === "100%") {
+            return "top";
+        }
+
+        if (bottom.trim() === "100%") {
+            return "bottom";
+        }
+    }
+
+    // Резервный вариант, если структура VKUI изменится.
+    const tooltipRect = tooltip.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+
+    return tooltipRect.bottom <= anchorRect.top
+        ? "top"
+        : "bottom";
+}
+
+function positionTooltipClone(clone, original, siblingElement, targetElement, debugLog) {
+    const sourceRect = siblingElement.getBoundingClientRect();
+    const targetRect = targetElement.getBoundingClientRect();
+    const originalRect = original.getBoundingClientRect();
+
+    // Сторона отображения определяется самим VK.
+    const placement = getTooltipPlacement(original, siblingElement);
+
+    // Сохраняем реальный отступ оригинального тултипа.
+    const gap = Math.max(
+        0,
+        (placement === "top"
+            ? sourceRect.top - originalRect.bottom
+            : originalRect.top - sourceRect.bottom) - 4
+    );
+
+    // Сбрасываем позиционирование Popper, скопированное из оригинала.
+    setImportant(clone, "position", "fixed");
+    setImportant(clone, "inset", "auto");
+    setImportant(clone, "top", "0px");
+    setImportant(clone, "left", "0px");
+    setImportant(clone, "right", "auto");
+    setImportant(clone, "bottom", "auto");
+
+    setImportant(clone, "margin", "0");
+    setImportant(clone, "transform", "none");
+    setImportant(clone, "translate", "none");
+    setImportant(clone, "scale", "none");
+    setImportant(clone, "rotate", "none");
+
+    setImportant(clone, "transition", "none");
+    setImportant(clone, "animation", "none");
+    setImportant(clone, "visibility", "hidden");
+    setImportant(clone, "pointer-events", "none");
+
+    const originalZIndex = getComputedStyle(original).zIndex;
+
+    setImportant(
+        clone,
+        "z-index",
+        originalZIndex === "auto" ? "999999" : originalZIndex
+    );
+
+    // Добавляем клон только один раз.
+    if (!clone.isConnected) {
+        document.body.appendChild(clone);
+    }
+
+    // Получаем реальные размеры уже отрисованного клона.
+    const cloneRect = clone.getBoundingClientRect();
+
+    const tooltipWidth = cloneRect.width;
+    const tooltipHeight = cloneRect.height;
+
+    // Центр кастомного элемента.
+    const targetCenterX = targetRect.left + targetRect.width / 2;
+
+    // Центрируем именно окно тултипа.
+    let left = targetCenterX - tooltipWidth / 2;
+
+    // Учитываем границы viewport.
+    const minLeft = VIEWPORT_PADDING;
+
+    const maxLeft = Math.max(
+        minLeft,
+        window.innerWidth - tooltipWidth - VIEWPORT_PADDING
+    );
+
+    left = Math.max(minLeft, Math.min(left, maxLeft));
+
+    setImportant(clone, "left", `${left}px`);
+
+    // Позиционируем стрелку относительно кастомного элемента.
+    const arrow = clone.firstElementChild;
+
+    if (arrow) {
+        const arrowWidth = arrow.offsetWidth ||
+            arrow.getBoundingClientRect().width;
+
+        const tooltipStyle = getComputedStyle(clone);
+
+        const borderLeft = parseFloat(tooltipStyle.borderLeftWidth) || 0;
+
+        let arrowLeft =
+            targetCenterX - left - borderLeft - arrowWidth / 2;
+
+        // Стрелка не должна выходить за пределы тултипа.
+        arrowLeft = Math.max(
+            0,
+            Math.min(arrowLeft, tooltipWidth - arrowWidth)
+        );
+
+        setImportant(arrow, "left", `${arrowLeft}px`);
+        setImportant(arrow, "right", "auto");
+        setImportant(arrow, "margin-left", "0");
+    }
+
+    // Вертикальная позиция следует решению VK.
+    const top = placement === "top"
+        ? targetRect.top - tooltipHeight - gap
+        : targetRect.bottom + gap;
+
+    setImportant(clone, "top", `${top}px`);
+    setImportant(clone, "visibility", "visible");
+
+    debugLog("clone positioned", {
+        placement,
+        gap,
+        targetCenterX,
+        tooltipCenterX: left + tooltipWidth / 2,
+        centerOffset: left + tooltipWidth / 2 - targetCenterX,
+        top,
+        left,
+        width: tooltipWidth,
+        height: tooltipHeight
+    });
+}
+
+function cleanupTooltipState(ctx, state, dispatchMouseout = false) {
+    if (!state || state.cleaned) {
+        return;
+    }
+
+    state.cleaned = true;
+
+    try {
+        state.cancelWait?.();
+        state.cancelWait = null;
+    } catch (e) { }
+
+    try {
+        state.clone?.remove();
+    } catch (e) { }
+
+    // Сначала сообщаем VK об уходе курсора.
+    if (dispatchMouseout) {
+        try {
+            dispatchMouseEvent(
+                state.siblingElement,
+                "mouseout",
+                ctx
+            );
+        } catch (e) { }
+    }
+
+    if (state.original) {
+        // После ухода курсора скрываем только исходный тултип.
+        // Остальные тултипы VK снова могут отображаться.
+        try {
+            if (state.style) {
+                state.style.textContent = `
+                    [data-vk-tooltip-source-hidden="1"] {
+                        visibility: hidden !important;
+                        pointer-events: none !important;
+                    }
+
+                    .AudioPlayerBlock__root {
+                        overflow: hidden;
+                    }
+                `;
+            }
+        } catch (e) { }
+
+        waitForAnchorTooltipClose(
+            state.siblingElement,
+            state.original
+        ).then(() => {
+            try {
+                state.original.removeAttribute(
+                    "data-vk-tooltip-source-hidden"
+                );
+            } catch (e) { }
+
+            try {
+                state.style?.remove();
+            } catch (e) { }
+        });
+    } else {
+        try {
+            state.style?.remove();
+        } catch (e) { }
+    }
+
+    if (state.positionFrame !== null) {
+        cancelAnimationFrame(state.positionFrame);
+        state.positionFrame = null;
+    }
+
+    if (state.updatePosition) {
+        document.removeEventListener(
+            "scroll",
+            state.updatePosition,
+            true
+        );
+
+        window.removeEventListener(
+            "resize",
+            state.updatePosition
+        );
+
+        window.visualViewport?.removeEventListener(
+            "scroll",
+            state.updatePosition
+        );
+
+        window.visualViewport?.removeEventListener(
+            "resize",
+            state.updatePosition
+        );
+
+        state.updatePosition = null;
+    }
+
+    if (ctx._vkTooltipState === state) {
+        ctx._vkTooltipState = null;
+        ctx._vkTooltipClone = null;
+        ctx._vkTooltipOriginal = null;
+        ctx._vkTooltipInjectedStyle = null;
+        ctx._vkProcessing = false;
+    }
+}
+
+export function setVkTooltip(options) {
+    let {
+        container,
+        text,
+        fromInline,
+        fromSibling,
+        siblingElement,
+        debug,
+        tooltipOptions = {}
+    } = options || {};
+
+    debug = !!debug;
+
+    const log = (...args) => {
+        debug && console.log("[vkTooltip]", ...args);
+    };
+
+    const warn = (...args) => {
+        debug && console.warn("[vkTooltip]", ...args);
+    };
+
+    const error = (...args) => {
+        debug && console.error("[vkTooltip]", ...args);
+    };
+
+    if (!container) {
+        error("container is required");
+        return;
+    }
 
     if (fromSibling) {
-        let tooltipSelector = '.vkuiPopper, [role="tooltip"][id]';
-
-        const onEnter = async (ev) => {
+        const onEnter = async ev => {
             const ctx = ev.currentTarget || container;
-            if (ctx._vkTooltipClone || ctx._vkProcessing) {
-                log('already processing/clone exists - skip');
+
+            if (ctx._vkTooltipState && !ctx._vkTooltipState.cleaned) {
+                log("already processing/active");
                 return;
-            }
-            ctx._vkProcessing = true;
-            log('mouseenter');
-
-
-            let injectedStyle = document.querySelector('[data-vk-injected-style]') || document.createElement('style');
-            injectedStyle.setAttribute('data-vk-injected-style', '1');
-            injectedStyle.textContent = `
-                ${tooltipSelector}:not([data-vk-clone]) { visibility: hidden !important; }
-                .AudioPlayerBlock__root { overflow: hidden; }
-            `;
-            try { document.head.appendChild(injectedStyle); }
-            catch (e) {
-                try { document.documentElement.appendChild(injectedStyle); } catch (e2) { log('failed append injectedStyle', e2); }
             }
 
             if (!siblingElement) {
-                log('siblingElement is required for fromSibling branch');
-                try { injectedStyle.remove(); } catch (e) { }
-                ctx._vkProcessing = false;
+                warn("siblingElement is required");
                 return;
             }
 
-            try {
-                siblingElement.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
-                log('dispatched mouseover on siblingElement');
-            } catch (e) {
-                warn('dispatch mouseover failed', e);
-            }
+            const state = {
+                siblingElement,
+                original: null,
+                clone: null,
+                style: null,
+                cancelWait: null,
+                cleaned: false
+            };
 
+            ctx._vkTooltipState = state;
+            ctx._vkProcessing = true;
 
-            let original = null;
-            try {
+            const isActive = () =>
+                ctx._vkTooltipState === state && !state.cleaned;
 
-                await waitForElement(tooltipSelector, siblingElement.parentElement, { timeout: 300 });
-
-            } catch (e) {
-                warn('tooltip did not appear:', e && e.message ? e.message : e);
-                try { siblingElement.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true })); } catch (e2) { }
-                try { injectedStyle.remove(); } catch (e3) { }
-                ctx._vkProcessing = false;
-                return;
-            }
-
-            let siblingTooltipId = siblingElement.getAttribute('aria-describedby');
-            original = document.querySelector(tooltipSelector + `[id="${siblingTooltipId}"]`);
-
-            if (!original) {
-                log('original tooltip not found after wait');
-                try { injectedStyle.remove(); } catch (e) { }
-                ctx._vkProcessing = false;
-                return;
-            }
-
-            log('original tooltip found', original);
-
-            let clone;
-            try {
-                removeAllClones();
-                clone = original.cloneNode(true);
-            } catch (e) {
-                error('cloneNode failed', e);
-                try { injectedStyle.remove(); } catch (e2) { }
-                ctx._vkProcessing = false;
-                return;
-            }
-
-            try { if (clone.id) clone.removeAttribute('id'); } catch (e) { }
-            try { clone.setAttribute('data-vk-clone', '1'); } catch (e) { }
-
-            const savedCss = (original && original.style) ? original.style.cssText || '' : '';
-            try { original._vkSavedStyle = savedCss; } catch (e) { }
+            log("mouseenter");
 
             try {
-                if (original && original.style) {
-                    original.style.visibility = 'hidden';
-                    original.style.pointerEvents = 'none';
+                // На время получения тултипа скрываем оригинальные варианты VK.
+                const injectedStyle = document.createElement("style");
+
+                injectedStyle.setAttribute(
+                    "data-vk-injected-style",
+                    "1"
+                );
+
+                injectedStyle.textContent = `
+                    ${HIDE_TOOLTIP_SELECTOR} {
+                        visibility: hidden !important;
+                    }
+
+                    .AudioPlayerBlock__root {
+                        overflow: hidden;
+                    }
+                `;
+
+                state.style = injectedStyle;
+                ctx._vkTooltipInjectedStyle = injectedStyle;
+
+                try {
+                    document.head.appendChild(injectedStyle);
+                } catch (e) {
+                    document.documentElement.appendChild(injectedStyle);
                 }
-            } catch (e) { warn('hide original failed', e); }
 
-            const rect = ctx.getBoundingClientRect();
-            const topOffset = 40;
-            const leftDelta = 20;
+                // Проверяем, не открыт ли уже нужный тултип.
+                let original = getAnchorTooltip(siblingElement);
 
-            try {
-                const s = clone.querySelector && clone.querySelector('span');
-                if (s) s.textContent = text;
-            } catch (e) { }
+                if (original) {
+                    log("existing tooltip found", original);
+                } else {
+                    // Имитируем наведение на исходную кнопку.
+                    dispatchMouseEvent(
+                        siblingElement,
+                        "mouseover",
+                        ctx
+                    );
 
+                    log("dispatched mouseover on siblingElement");
 
-            let cloneStyleObj = CSSToObject(original.style.cssText || '') || {};
-            cloneStyleObj = Object.assign(cloneStyleObj, {
-                position: 'fixed',
-                inset: `${Math.round(rect.y + topOffset)}px auto auto ${Math.round(rect.x - leftDelta)}px`,
-                pointerEvents: 'none',
-                visibility: 'hidden',
-                zIndex: (parseInt(cloneStyleObj.zIndex || '0', 10) || 999999).toString(),
-            });
+                    original = await waitForAnchorTooltip(
+                        siblingElement,
+                        state,
+                        isActive
+                    );
+                }
 
+                if (!isActive()) {
+                    log("operation cancelled");
+                    return;
+                }
 
-            try {
-                clone.style.cssText = objectToCSS(cloneStyleObj);
-            } catch (e) {
-                warn('apply style to clone failed', e);
-            }
+                if (!original) {
+                    warn("tooltip did not appear");
 
-            try {
-                document.body.appendChild(clone);
-                log('clone appended to body');
-            } catch (e) {
-                error('append clone failed', e);
-                try { original.style.cssText = original._vkSavedStyle || ''; } catch (e2) { }
-                try { injectedStyle.remove(); } catch (e3) { }
-                ctx._vkProcessing = false;
-                return;
-            }
+                    cleanupTooltipState(ctx, state, true);
+                    return;
+                }
 
-            try {
-                let cloneArrowStyleObj = CSSToObject(original.children[0].style.cssText || '') || {};
-                cloneArrowStyleObj = Object.assign(cloneArrowStyleObj, {
-                    left: 'calc(50% - 10px)'//((clone.offsetWidth / 2) - (20 / 2)) + 'px',
+                log("original tooltip found", original);
+
+                state.original = original;
+                ctx._vkTooltipOriginal = original;
+
+                // Закрепляем скрытие за конкретным оригинальным тултипом.
+                original.setAttribute(
+                    "data-vk-tooltip-source-hidden",
+                    "1"
+                );
+
+                state.style.textContent = `
+                    [data-vk-tooltip-source-hidden="1"] {
+                        visibility: hidden !important;
+                        pointer-events: none !important;
+                    }
+
+                    .AudioPlayerBlock__root {
+                        overflow: hidden;
+                    }
+                `;
+
+                // Создаём клон.
+                const clone = original.cloneNode(true);
+
+                state.clone = clone;
+                ctx._vkTooltipClone = clone;
+
+                clone.removeAttribute("id");
+                clone.removeAttribute("aria-describedby");
+                clone.setAttribute("data-vk-clone", "1");
+
+                // Подменяем текст.
+                try {
+                    const span = clone.querySelector("span");
+
+                    if (span) {
+                        span.textContent = text;
+                    }
+                } catch (e) {
+                    warn("replace tooltip text failed", e);
+                }
+
+                if (!isActive()) {
+                    cleanupTooltipState(ctx, state);
+                    return;
+                }
+
+                // Единая процедура позиционирования.
+                const updatePosition = () => {
+                    if (!isActive()) {
+                        return;
+                    }
+
+                    positionTooltipClone(
+                        clone,
+                        original,
+                        siblingElement,
+                        ctx,
+                        log
+                    );
+                };
+
+                // Объединяем частые события прокрутки в один расчёт на кадр.
+                state.positionFrame = null;
+
+                state.updatePosition = () => {
+                    if (!isActive()) {
+                        return;
+                    }
+
+                    if (state.positionFrame !== null) {
+                        cancelAnimationFrame(state.positionFrame);
+                    }
+
+                    state.positionFrame = requestAnimationFrame(() => {
+                        state.positionFrame = null;
+                        updatePosition();
+                    });
+                };
+
+                // Отслеживаем прокрутку страницы и вложенных контейнеров.
+                document.addEventListener("scroll", state.updatePosition, {
+                    capture: true,
+                    passive: true
                 });
 
-                clone.children[0].style.cssText = objectToCSS(cloneArrowStyleObj);
-                clone.style.visibility = 'visible';
-            } catch (e) {
-                warn('apply arrow style failed', e);
-            }
+                window.addEventListener("resize", state.updatePosition, {
+                    passive: true
+                });
 
-            ctx._vkTooltipClone = clone;
-            ctx._vkTooltipOriginal = original;
-            ctx._vkTooltipInjectedStyle = injectedStyle;
-            ctx._vkProcessing = false;
-            log('enter done');
+                // Учитываем изменения visual viewport.
+                window.visualViewport?.addEventListener(
+                    "scroll",
+                    state.updatePosition,
+                    { passive: true }
+                );
+
+                window.visualViewport?.addEventListener(
+                    "resize",
+                    state.updatePosition,
+                    { passive: true }
+                );
+
+                // Два кадра на завершение первоначального позиционирования VK.
+                await new Promise(resolve => {
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(resolve);
+                    });
+                });
+
+                if (!isActive()) {
+                    return;
+                }
+
+                updatePosition();
+
+                if (!isActive()) {
+                    cleanupTooltipState(ctx, state);
+                    return;
+                }
+
+                ctx._vkProcessing = false;
+
+                log("enter done");
+
+            } catch (e) {
+                error("mouseenter failed", e);
+
+                cleanupTooltipState(ctx, state, true);
+            }
         };
 
-        const onLeave = (ev) => {
+        const onLeave = ev => {
             const ctx = ev.currentTarget || container;
-            log('mouseleave');
 
-            try {
-                if (ctx._vkTooltipClone) {
-                    ctx._vkTooltipClone.remove();
-                    ctx._vkTooltipClone = null;
-                    log('clone removed');
-                }
-            } catch (e) { warn('remove clone failed', e); }
+            log("mouseleave");
 
-            try {
-                const original = ctx._vkTooltipOriginal;
-                if (original) {
-                    original.style.cssText = original._vkSavedStyle || '';
-                    delete original._vkSavedStyle;
-                    ctx._vkTooltipOriginal = null;
-                    log('original restored');
-                }
-            } catch (e) { warn('restore original failed', e); }
+            const state = ctx._vkTooltipState;
 
-            try {
-                if (siblingElement) siblingElement.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true }));
-                log('dispatched mouseout to sibling');
-            } catch (e) { warn('dispatch mouseout failed', e); }
+            if (state) {
+                cleanupTooltipState(ctx, state, true);
+            } else {
+                ctx._vkProcessing = false;
+            }
 
-            try {
-                if (ctx._vkTooltipInjectedStyle) {
-                    ctx._vkTooltipInjectedStyle.remove();
-                    ctx._vkTooltipInjectedStyle = null;
-                    log('injected style removed');
-                }
-            } catch (e) { warn('remove injected style failed', e); }
-
-            try {
-                const maybe = document.querySelector(tooltipSelector);
-                if (maybe) maybe.style.visibility = 'hidden';
-            } catch (e) { }
-
-            ctx._vkProcessing = false;
+            log("leave done");
         };
 
         try {
-            container.removeEventListener('mouseenter', container._vk_onEnter);
-            container.removeEventListener('mouseleave', container._vk_onLeave);
+            if (container._vk_onEnter) {
+                container.removeEventListener(
+                    "mouseenter",
+                    container._vk_onEnter
+                );
+            }
+
+            if (container._vk_onLeave) {
+                container.removeEventListener(
+                    "mouseleave",
+                    container._vk_onLeave
+                );
+            }
         } catch (e) { }
 
         container._vk_onEnter = onEnter;
         container._vk_onLeave = onLeave;
-        container.addEventListener('mouseenter', onEnter);
-        container.addEventListener('mouseleave', onLeave);
 
-        log('fromSibling handlers attached');
+        container.addEventListener("mouseenter", onEnter);
+        container.addEventListener("mouseleave", onLeave);
+
+        log("fromSibling handlers attached");
+
         return;
     }
 
-    if (tooltipBound.get(container)) return;
+    const tooltipBound = window.__vk_tooltipBound ||
+        (window.__vk_tooltipBound = new WeakMap());
 
-    let obj = Object.assign({ text: text, black: 1 }, tooltipOptions);
+    if (tooltipBound.get(container)) {
+        return;
+    }
+
+    const obj = Object.assign(
+        {
+            text,
+            black: 1
+        },
+        tooltipOptions
+    );
+
     if (fromInline) {
-        container.setAttribute('onmouseover', `(globalThis?.showTooltip)(this, ${JSON.stringify(obj, null, 0)})`);
+        container.setAttribute(
+            "onmouseover",
+            `(globalThis?.showTooltip)(this, ${JSON.stringify(obj)})`
+        );
     } else {
         onDocumentReady(() => {
-            const eventHandler = (event) => {
-                const showTooltip = globalThis?.tooltips?.show || globalThis?.showTooltip;
-                if (!showTooltip) return;
-                showTooltip(container, obj);
-            };
+            if (tooltipBound.get(container)) {
+                return;
+            }
 
-            container.addEventListener("mouseover", eventHandler);
+            container.addEventListener("mouseover", event => {
+                const showTooltip =
+                    globalThis?.tooltips?.show ||
+                    globalThis?.showTooltip;
+
+                showTooltip && showTooltip(container, obj);
+            });
+
             tooltipBound.set(container, true);
         });
     }
 }
-
-

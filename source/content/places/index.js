@@ -37,7 +37,7 @@ const OBSERVERS = [
     targetSelector: '#page_header li[class*="_player"] > div[class*="top_audio"]', // target to watch for additions
     filterMount(node) {
       const sel = this.targetSelector;
-      const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
+      const element = (node.matches && node.matches(sel)) ? node : node?.querySelector && node?.querySelector(sel);
       return !!element && !document.getElementById(HEADER_VISUALIZER_CONTAINER_ID)?.children?.length;
     },
     filterUnmount(/* addedContainer */) {
@@ -74,19 +74,24 @@ const OBSERVERS = [
     targetSelector: '#page_body div[class*="__audioInfo"], #page_body div[data-testid*="-audioinfo"], #page_body > #spa_layout_content > div > div:not([style]) > div > section',
     filterMount(node) {
       const sel = this.targetSelector;
-      const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
+      const element = (node.matches && node.matches(sel)) ? node : node?.querySelector && node?.querySelector(sel);
       return (!!element && !document.getElementById(MAIN_PLAYER_CONTAINER_ID)?.children?.length);
     },
     filterUnmount(addedContainer) {
-        return !document.querySelector(this.hostSelector);
+      return !document.querySelector(this.hostSelector);
     },
     createContainer(node) {
-      const element = (node.matches && node.matches(this.targetSelector)) ? node : node.querySelector && node.querySelector(this.targetSelector);
+      const element = (node.matches && node.matches(this.targetSelector)) ? node : node?.querySelector && node?.querySelector(this.targetSelector);
       const container = document.getElementById(MAIN_PLAYER_CONTAINER_ID) || document.createElement('div');
       let containerId = MAIN_PLAYER_CONTAINER_ID;
       container.id = containerId;
       container.dataset.location = document.location.pathname;
-      const classList = ['vkuiGroup--mode-card', 'vkuiGroup__modeCard', 'vkuiInternalGroup--mode-card'];
+      const classList = [...new Set([
+        'vkuiGroup--mode-card',
+        'vkuiGroup__modeCard',
+        //'vkuiInternalGroup--mode-card',
+        ...element.classList
+      ])];
       container.classList.add(...classList);
 
       const content = document.querySelector('#page_body');
@@ -103,6 +108,7 @@ const OBSERVERS = [
             margin-top: 16px; 
             overflow:hidden; 
             z-index: 1;
+            padding: 0px;
           }
           ${classList.map(item => '.' + item).join('')}:empty {
             margin: 0px!important;
@@ -136,7 +142,7 @@ const OBSERVERS = [
     targetSelector: 'div[data-testid*="Popover"] > div > div[data-testid*="AudioLayer"],[role="dialog"][style] > div > div > div',
     filterMount(node) {
       const sel = this.targetSelector;
-      const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
+      const element = (node.matches && node.matches(sel)) ? node : node?.querySelector && node?.querySelector(sel);
       // additionally require compact layout ancestor (same logic as before)
       return element && !document.getElementById(HEADER_PLAYER_CONTAINER_ID)?.children?.length && document.querySelector(this.hostSelector).querySelector('div[style="width: 34px; height: 34px;"]');// element.closest && element.closest('div[class*="AudioPlayerBlockCompactLayout__root"]')
     },
@@ -145,7 +151,7 @@ const OBSERVERS = [
       return !(document.querySelector(this.hostSelector) && document.querySelector(this.hostSelector).querySelector('div[style="width: 34px; height: 34px;"]'));
     },
     createContainer(node) {
-      const element = (node.matches && node.matches(this.targetSelector)) ? node : node.querySelector && node.querySelector(this.targetSelector);
+      const element = (node.matches && node.matches(this.targetSelector)) ? node : node?.querySelector && node?.querySelector(this.targetSelector);
       if (!element) return null;
       const audioLayer = element;
       const container = document.createElement('div');
@@ -190,14 +196,14 @@ const OBSERVERS = [
     targetSelector: '#page_body div[data-testid*="LayoutGroups_After"] > div, #page_body > #spa_layout_content > div > div:not([style]) > div > section [role="group"]',
     filterMount(node) {
       const sel = this.targetSelector;
-      const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
+      const element = (node.matches && node.matches(sel)) ? node : node?.querySelector && node?.querySelector(sel);
       return !!element && !document.getElementById(PANEL_BUTTONS_CONTAINER_ID)?.children?.length && !element?.parentElement?.querySelector('[data-testid="loading-skeleton"]');
     },
     filterUnmount(/* addedContainer */) {
       return !document.querySelector(this.hostSelector);
     },
     createContainer(node) {
-      const element = (node.matches && node.matches(this.targetSelector)) ? node : node.querySelector && node.querySelector(this.targetSelector);
+      const element = (node.matches && node.matches(this.targetSelector)) ? node : node?.querySelector && node?.querySelector(this.targetSelector);
       if (!element) return null;
       const container = document.createElement('div');
       container.id = PANEL_BUTTONS_CONTAINER_ID;
@@ -208,19 +214,7 @@ const OBSERVERS = [
       `;
       // try to find slider parent's content sibling (replicate your previous traversal safely)
       try {
-        const slider = document.querySelector('#page_body [aria-valuemin="0"][role="slider"]');
-        if (slider) {
-          let elContainer = slider.parentElement;
-          for (let i = 0; i < 3 && elContainer; i++) elContainer = elContainer.parentElement;
-
-          if (elContainer) {
-            const contentChild = [...(elContainer.children || [])].find(item => item.className && item.className.includes('content'));
-            const firstChild = contentChild && contentChild.firstChild;
-            console.log('showTooltip', globalThis?.tooltips?.show);
-            const siblingElement = firstChild ? firstChild.querySelector('button') : null;
-            setVkTooltip({ container, text: 'VK Blue', fromSibling: true, siblingElement, debug: true });
-          }
-        }
+         setPlayerButtonTooltip(container, 'VK Blue');
       } catch (e) { console.debug('panel-buttons tooltip setup failed', e); }
 
       element.insertBefore(container, element.lastChild);
@@ -238,14 +232,14 @@ const OBSERVERS = [
 
     filterMount(node) {
       const sel = this.targetSelector;
-      const element = (node.matches && node.matches(sel)) ? node : node.querySelector && node.querySelector(sel);
+      const element = (node.matches && node.matches(sel)) ? node : node?.querySelector && node?.querySelector(sel);
       return !!element && !document.getElementById(LAST_FM_BUTTONS_CONTAINER_ID)?.children?.length && !element?.parentElement?.querySelector('[data-testid="loading-skeleton"]');
     },
     filterUnmount(/* addedContainer */) {
       return !document.querySelector(this.hostSelector);
     },
     createContainer(node) {
-      const element = (node.matches && node.matches(this.targetSelector)) ? node : node.querySelector && node.querySelector(this.targetSelector);
+      const element = (node.matches && node.matches(this.targetSelector)) ? node : node?.querySelector && node?.querySelector(this.targetSelector);
       if (!element) return null;
       const container = document.createElement('div');
       container.id = LAST_FM_BUTTONS_CONTAINER_ID;
@@ -257,30 +251,9 @@ const OBSERVERS = [
 
       // attempt to append to sensible sibling (mirrors your original safe traversal)
       try {
-        // find the slider and then the content sibling
-        const slider = document.querySelector('#page_body [aria-valuemin="0"][role="slider"]');
-        if (slider) {
-          let elContainer = slider.parentElement;
-          for (let i = 0; i < 3 && elContainer; i++) elContainer = elContainer.parentElement;
-          if (elContainer) {
-            const contentChild = [...(elContainer.children || [])].find(item => item.className && item.className.includes('content'));
-            const firstChild = contentChild && contentChild.firstChild;
-            const siblingElement = firstChild ? firstChild.querySelector('button') : null;
-            console.log('siblingElement', siblingElement);
-            if (siblingElement) setVkTooltip({ container, text: 'Last.fm', fromSibling: true, siblingElement });
-            // append to elContainer's first child area if present
-            // if (contentChild){
-            //   contentChild.appendChild(container);
-            // } else{
-            element.appendChild(container);
-            //}
+        setPlayerButtonTooltip(container, 'Last.fm');
+        element.appendChild(container);
 
-          } else {
-            element.appendChild(container);
-          }
-        } else {
-          element.appendChild(container);
-        }
       } catch (e) {
         try { element.appendChild(container); } catch (er) { console.debug('lastfm fallback append failed', er); }
       }
@@ -289,6 +262,47 @@ const OBSERVERS = [
     }
   }
 ];
+
+
+function setPlayerButtonTooltip(container, text) {
+  // find the slider and then the content sibling
+  const slider = document.querySelector('#page_body [aria-valuemin="0"][role="slider"]');
+  if (slider) {
+    let elContainer = slider.parentElement;
+    for (let i = 0; i < 3 && elContainer; i++) elContainer = elContainer.parentElement;
+
+    if (elContainer) {
+      const contentChild = (() => {
+        try {
+          let children = [...(elContainer.children || [])]//old:.find(item => item.className && item.className.includes('content'));
+            .filter(item => !item.children[0].hasAttribute('role'));
+          children = children[children.length - 1]?.children?.[0];
+          return children?.querySelector('div[class][role="group"]');
+        } catch (error) {
+          return null;
+        }
+      })();
+      const firstChild = contentChild && contentChild?.firstChild;
+      const siblingElement = (() => {
+        let el;
+        if (firstChild) {
+          el = firstChild?.tagName == 'BUTTON' ? firstChild : firstChild?.querySelector('button');
+        }
+        return el;
+      })();
+      console.log('siblingElement', siblingElement);
+      if (siblingElement) setVkTooltip({ container, text, fromSibling: true, siblingElement });
+      // append to elContainer's first child area if present
+      // if (contentChild){
+      //   contentChild.appendChild(container);
+      // } else{
+      //   element.appendChild(container);
+      //}
+
+    }
+
+  }
+}
 
 /* DOMObservers class */
 class DOMObservers {

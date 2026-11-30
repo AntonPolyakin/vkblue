@@ -12,7 +12,7 @@ const { initEqualizer, analyserListeners } = require('../modules/equalizer/index
 window.analyserListeners = analyserListeners;
 
 let firstPlay = true;
-let prevSrc = null;
+let prevHashes = null;
 let prevAudio = null;
 let prevCurrentTime = 0;
 
@@ -58,11 +58,11 @@ window.addEventListener('message', event => {
                     prevAudio = audio;
                 }
 
-                if (prevSrc !== audio.src) {
+                if (prevHashes !== info.hashes) {
                     console.log('NEW_AUDIO_SOURCE');
                     store.dispatch(play(info));
                     store.dispatch(timeupdate({ ...info, timeupdate: 0 }));
-                    prevSrc = audio.src;
+                    prevHashes = info.hashes;
                 }
                 break;
             }
